@@ -1,0 +1,27 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: stylesync-config
+  namespace: stylesync
+data:
+  MYSQL_HOST: mysql
+  MYSQL_PORT: "3306"
+  MYSQL_DATABASE: stylesync
+  ML_SERVICE_URL: http://ml-service:8001
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ml-service-config
+  namespace: stylesync
+data:
+  TZ: "Asia/Jakarta"
+  LOG_LEVEL: "info"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: frontend-config
+  namespace: stylesync
+data:
+  TZ: "Asia/Jakarta"

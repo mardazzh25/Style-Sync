@@ -1,0 +1,76 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ml-service
+  namespace: stylesync
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate          # pod lama dimatikan dulu sebelum yang baru dibuat
+  selector:
+    matchLabels:
+      app: ml-service
+  template:
+    metadata:
+      labels:
+        app: ml-service
+    spec:
+      containers:
+        - name: ml-service
+          image: stylesync-ml:latest
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 8001
+          volumeMounts:
+            - name: uploads
+              mountPath: /app/uploads
+              readOnly: true
+            - name: hf-cache
+              mountPath: /home/appuser/.cache/huggingface
+          envFrom:
+            - configMapRef:
+                name: ml-service-config
+          resources:
+            requests: { cpu: 500m, memory: 1Gi }
+            limits: { cpu: "1", memory: 2Gi }
+          startupProbe:
+            httpGet: { path: /health, port: 8001 }
+            periodSeconds: 10
+            failureThreshold: 180
+          readinessProbe:
+            httpGet: { path: /health, port: 8001 }
+            periodSeconds: 15
+          livenessProbe:
+            httpGet: { path: /health, port: 8001 }
+            periodSeconds: 30
+      volumes:
+        - name: uploads
+          persistentVolumeClaim:
+            claimName: backend-uploads-pvc
+        - name: hf-cache
+          persistentVolumeClaim:
+            claimName: hf-cache-pvc
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: hf-cache-pvc
+  namespace: stylesync
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 3Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ml-service
+  namespace: stylesync
+spec:
+  selector:
+    app: ml-service
+  ports:
+    - port: 8001
+      targetPort: 8001
