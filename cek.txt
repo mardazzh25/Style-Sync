@@ -1,0 +1,695 @@
+﻿
+===== backend.yaml =====
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend
+  namespace: stylesync
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: backend
+  template:
+    metadata:
+      labels:
+        app: backend
+    spec:
+      containers:
+        - name: backend
+          image: stylesync-backend:latest
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 8000
+          envFrom:
+            - configMapRef:
+                name: stylesync-config
+            - secretRef:
+                name: stylesync-secret
+          volumeMounts:
+            - name: uploads
+              mountPath: /app/uploads
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 30
+            periodSeconds: 20
+      volumes:
+        - name: uploads
+          persistentVolumeClaim:
+            claimName: backend-uploads-pvc
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: backend-uploads-pvc
+  namespace: stylesync
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend
+  namespace: stylesync
+spec:
+  selector:
+    app: backend
+  ports:
+    - port: 8000
+      targetPort: 8000
+  type: ClusterIP
+
+===== configmap.yaml =====
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: stylesync-config
+  namespace: stylesync
+data:
+  MYSQL_HOST: mysql
+  MYSQL_PORT: "3306"
+  MYSQL_DATABASE: stylesync
+  ML_SERVICE_URL: http://ml-service:8001
+
+===== frontend.yaml =====
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: frontend
+  namespace: stylesync
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: frontend
+  template:
+    metadata:
+      labels:
+        app: frontend
+    spec:
+      containers:
+        - name: frontend
+          image: stylesync-frontend:latest
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 80
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: frontend
+  namespace: stylesync
+spec:
+  selector:
+    app: frontend
+  ports:
+    - port: 80
+      targetPort: 80
+      nodePort: 30080
+  type: NodePort
+
+===== ml-service.yaml =====
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ml-service
+  namespace: stylesync
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: ml-service
+  template:
+    metadata:
+      labels:
+        app: ml-service
+    spec:
+      containers:
+        - name: ml-service
+          image: stylesync-ml:latest
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 8001
+          resources:
+            requests:
+              cpu: 500m
+              memory: 1Gi
+            limits:
+              cpu: "1"
+              memory: 2Gi
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8001
+            initialDelaySeconds: 60
+            periodSeconds: 15
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8001
+            initialDelaySeconds: 90
+            periodSeconds: 30
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ml-service
+  namespace: stylesync
+spec:
+  selector:
+    app: ml-service
+  ports:
+    - port: 8001
+      targetPort: 8001
+  type: ClusterIP
+
+===== mysql.yaml =====
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mysql
+  namespace: stylesync
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: mysql
+  template:
+    metadata:
+      labels:
+        app: mysql
+    spec:
+      containers:
+        - name: mysql
+          image: mysql:8.4
+          ports:
+            - containerPort: 3306
+          env:
+            - name: MYSQL_DATABASE
+              valueFrom:
+                configMapKeyRef:
+                  name: stylesync-config
+                  key: MYSQL_DATABASE
+            - name: MYSQL_USER
+              valueFrom:
+                secretKeyRef:
+                  name: stylesync-secret
+                  key: MYSQL_USER
+            - name: MYSQL_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: stylesync-secret
+                  key: MYSQL_PASSWORD
+            - name: MYSQL_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: stylesync-secret
+                  key: MYSQL_ROOT_PASSWORD
+          volumeMounts:
+            - name: mysql-storage
+              mountPath: /var/lib/mysql
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+      volumes:
+        - name: mysql-storage
+          persistentVolumeClaim:
+            claimName: mysql-pvc
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mysql
+  namespace: stylesync
+spec:
+  selector:
+    app: mysql
+  ports:
+    - port: 3306
+      targetPort: 3306
+  type: ClusterIP
+
+===== namespace.yaml =====
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: stylesync
+
+===== storage.yaml =====
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: mysql-pvc
+  namespace: stylesync
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 5Gi
+
+===== Dockerfile =====
+FROM python:3.13-slim
+
+WORKDIR /mlops
+
+COPY requirements.txt .
+
+RUN pip install --no-cache-dir -r requirements.txt
+
+EXPOSE 5000
+
+CMD ["mlflow", "server", "--host", "0.0.0.0", "--port", "5000"]
+
+===== log_experiment.py =====
+
+import argparse
+import json
+import mlflow
+from pathlib import Path
+from datetime import datetime
+
+parser = argparse.ArgumentParser()
+
+parser.add_argument("--name", required=True)
+parser.add_argument("--model", required=True)
+parser.add_argument("--manifest", required=True)
+parser.add_argument("--version", required=True)
+parser.add_argument("--accuracy", type=float, required=True)
+parser.add_argument("--ndcg", type=float, required=True)
+parser.add_argument("--precision", type=float, required=True)
+parser.add_argument("--recall", type=float, required=True)
+
+args = parser.parse_args()
+
+model_path = Path(args.model)
+manifest_path = Path(args.manifest)
+
+if not model_path.exists():
+    raise FileNotFoundError("File model tidak ditemukan")
+
+if not manifest_path.exists():
+    raise FileNotFoundError("Dataset manifest tidak ditemukan")
+
+with open(manifest_path, "r", encoding="utf-8") as file:
+    manifest = json.load(file)
+
+mlflow.set_tracking_uri("http://localhost:5000")
+mlflow.set_experiment("StyleSync AI")
+
+with mlflow.start_run(run_name=args.name):
+
+    mlflow.log_param("model_version", args.version)
+    mlflow.log_param("encoder", manifest["model_encoder"])
+    mlflow.log_param("scorer", manifest["model_scorer"])
+    mlflow.log_param("dataset_version", manifest["dataset_version"])
+    mlflow.log_param("split_method", manifest["split_method"])
+    mlflow.log_param("preprocessing", manifest["preprocessing"])
+
+    mlflow.log_metric("pairwise_accuracy", args.accuracy)
+    mlflow.log_metric("ndcg_at_5", args.ndcg)
+    mlflow.log_metric("precision_at_5", args.precision)
+    mlflow.log_metric("recall_at_5", args.recall)
+
+    mlflow.set_tag("project", "StyleSync AI")
+    mlflow.set_tag("model_version", args.version)
+    mlflow.set_tag("recorded_at", datetime.now().isoformat())
+
+    mlflow.log_artifact(str(model_path), artifact_path="model")
+    mlflow.log_artifact(str(manifest_path), artifact_path="dataset")
+
+    print("Eksperimen berhasil dicatat")
+    print("Model:", args.version)
+    print("Dataset:", manifest["dataset_version"])
+    print("Run ID:", mlflow.active_run().info.run_id)
+
+===== train_pairwise.py =====
+
+import json
+import random
+import sys
+from pathlib import Path
+
+import numpy as np
+import torch
+from torch import nn
+from torch.utils.data import TensorDataset, DataLoader
+from sklearn.model_selection import GroupShuffleSplit
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from app.ranking_model import OutfitRankingMLP
+
+
+# ==============================
+# CONFIG
+# ==============================
+
+SEED = 42
+BATCH_SIZE = 256
+EPOCHS = 40
+LEARNING_RATE = 0.001
+PATIENCE = 6
+
+DATA_DIR = ROOT / "data/processed/training_dataset"
+MODEL_DIR = ROOT / "models/pairwise"
+MODEL_DIR.mkdir(parents=True, exist_ok=True)
+
+DEVICE = torch.device(
+    "cuda" if torch.cuda.is_available() else "cpu"
+)
+
+random.seed(SEED)
+np.random.seed(SEED)
+torch.manual_seed(SEED)
+
+
+# ==============================
+# LOAD DATA
+# ==============================
+
+print("Loading baseline dataset...")
+
+X = np.load(DATA_DIR / "X_train.npy").astype(np.float32)
+y = np.load(DATA_DIR / "y_train.npy")
+groups = np.load(DATA_DIR / "group_ids.npy").astype(str)
+
+if not (len(X) == len(y) == len(groups)):
+    raise ValueError("Dataset lengths do not match.")
+
+unique_groups = np.unique(groups)
+
+positive_features = []
+negative_features = []
+
+for group_id in unique_groups:
+    indices = np.where(groups == group_id)[0]
+
+    positive_indices = indices[y[indices] == 1]
+    negative_indices = indices[y[indices] == 0]
+
+    if len(positive_indices) != 1 or len(negative_indices) != 1:
+        raise ValueError(
+            f"Group {group_id} must have exactly one positive "
+            "and one negative sample."
+        )
+
+    positive_features.append(X[positive_indices[0]])
+    negative_features.append(X[negative_indices[0]])
+
+X_pos = np.asarray(positive_features, dtype=np.float32)
+X_neg = np.asarray(negative_features, dtype=np.float32)
+pair_groups = unique_groups
+
+print("Positive:", X_pos.shape)
+print("Negative:", X_neg.shape)
+print("Pairs:", len(pair_groups))
+
+
+# ==============================
+# GROUP-AWARE SPLIT
+# ==============================
+
+split_1 = GroupShuffleSplit(
+    n_splits=1,
+    test_size=0.20,
+    random_state=SEED
+)
+
+train_idx, temp_idx = next(
+    split_1.split(X_pos, groups=pair_groups)
+)
+
+temp_groups = pair_groups[temp_idx]
+
+split_2 = GroupShuffleSplit(
+    n_splits=1,
+    test_size=0.50,
+    random_state=SEED
+)
+
+val_relative, test_relative = next(
+    split_2.split(
+        X_pos[temp_idx],
+        groups=temp_groups
+    )
+)
+
+val_idx = temp_idx[val_relative]
+test_idx = temp_idx[test_relative]
+
+assert set(pair_groups[train_idx]).isdisjoint(
+    set(pair_groups[val_idx])
+)
+assert set(pair_groups[train_idx]).isdisjoint(
+    set(pair_groups[test_idx])
+)
+assert set(pair_groups[val_idx]).isdisjoint(
+    set(pair_groups[test_idx])
+)
+
+print("\nPair split:")
+print("Train:", len(train_idx))
+print("Validation:", len(val_idx))
+print("Test:", len(test_idx))
+
+
+# ==============================
+# DATALOADERS
+# ==============================
+
+def make_loader(indices, shuffle):
+    dataset = TensorDataset(
+        torch.from_numpy(X_pos[indices]),
+        torch.from_numpy(X_neg[indices])
+    )
+
+    return DataLoader(
+        dataset,
+        batch_size=BATCH_SIZE,
+        shuffle=shuffle,
+        num_workers=0
+    )
+
+
+train_loader = make_loader(train_idx, True)
+val_loader = make_loader(val_idx, False)
+test_loader = make_loader(test_idx, False)
+
+
+# ==============================
+# MODEL + PAIRWISE LOSS
+# ==============================
+
+model = OutfitRankingMLP(input_dim=1024).to(DEVICE)
+
+# Memaksimalkan skor positif - skor negatif.
+criterion = nn.MarginRankingLoss(margin=0.2)
+
+optimizer = torch.optim.Adam(
+    model.parameters(),
+    lr=LEARNING_RATE,
+    weight_decay=1e-5
+)
+
+
+# ==============================
+# EVALUATION
+# ==============================
+
+def evaluate(loader):
+    model.eval()
+
+    total_loss = 0.0
+    total_pairs = 0
+    correct_pairs = 0
+    total_margin = 0.0
+
+    with torch.no_grad():
+        for positive, negative in loader:
+            positive = positive.to(DEVICE)
+            negative = negative.to(DEVICE)
+
+            positive_scores = model(positive)
+            negative_scores = model(negative)
+
+            target = torch.ones_like(positive_scores)
+
+            loss = criterion(
+                positive_scores,
+                negative_scores,
+                target
+            )
+
+            margin = positive_scores - negative_scores
+
+            total_loss += loss.item() * len(positive)
+            total_pairs += len(positive)
+            correct_pairs += (margin > 0).sum().item()
+            total_margin += margin.sum().item()
+
+    return {
+        "loss": total_loss / total_pairs,
+        "pairwise_accuracy": correct_pairs / total_pairs,
+        "average_margin": total_margin / total_pairs
+    }
+
+
+# ==============================
+# TRAINING
+# ==============================
+
+best_val_loss = float("inf")
+best_epoch = 0
+no_improvement = 0
+
+best_model_path = MODEL_DIR / "best_pairwise_mlp.pt"
+
+print("\nStarting pairwise training...")
+print("Device:", DEVICE)
+
+for epoch in range(1, EPOCHS + 1):
+    model.train()
+
+    total_loss = 0.0
+    total_pairs = 0
+
+    for positive, negative in train_loader:
+        positive = positive.to(DEVICE)
+        negative = negative.to(DEVICE)
+
+        optimizer.zero_grad()
+
+        positive_scores = model(positive)
+        negative_scores = model(negative)
+
+        target = torch.ones_like(positive_scores)
+
+        loss = criterion(
+            positive_scores,
+            negative_scores,
+            target
+        )
+
+        loss.backward()
+        optimizer.step()
+
+        total_loss += loss.item() * len(positive)
+        total_pairs += len(positive)
+
+    train_loss = total_loss / total_pairs
+    val_metrics = evaluate(val_loader)
+
+    print(
+        f"Epoch {epoch:02d}/{EPOCHS} | "
+        f"Train Loss: {train_loss:.4f} | "
+        f"Val Loss: {val_metrics['loss']:.4f} | "
+        f"Val Pair Accuracy: "
+        f"{val_metrics['pairwise_accuracy']:.4f}"
+    )
+
+    if val_metrics["loss"] < best_val_loss:
+        best_val_loss = val_metrics["loss"]
+        best_epoch = epoch
+        no_improvement = 0
+
+        torch.save(
+            {
+                "model_state_dict": model.state_dict(),
+                "input_dim": 1024,
+                "best_epoch": best_epoch,
+                "validation_loss": best_val_loss
+            },
+            best_model_path
+        )
+    else:
+        no_improvement += 1
+
+    if no_improvement >= PATIENCE:
+        print("Early stopping triggered.")
+        break
+
+
+# ==============================
+# FINAL TEST
+# ==============================
+
+checkpoint = torch.load(
+    best_model_path,
+    map_location=DEVICE,
+    weights_only=True
+)
+
+model.load_state_dict(checkpoint["model_state_dict"])
+
+test_metrics = evaluate(test_loader)
+
+print("\n========== FINAL TEST ==========")
+print("Best epoch:", best_epoch)
+print(f"Pairwise Accuracy: {test_metrics['pairwise_accuracy']:.4f}")
+print(f"Average Margin: {test_metrics['average_margin']:.4f}")
+print(f"Test Loss: {test_metrics['loss']:.4f}")
+
+
+# ==============================
+# SAVE RESULTS
+# ==============================
+
+results = {
+    "model": "OutfitRankingMLP",
+    "input_dim": 1024,
+    "loss_function": "MarginRankingLoss",
+    "margin": 0.2,
+    "best_epoch": best_epoch,
+    "test_metrics": test_metrics,
+    "split": {
+        "train_pairs": int(len(train_idx)),
+        "validation_pairs": int(len(val_idx)),
+        "test_pairs": int(len(test_idx)),
+        "group_based": True,
+        "seed": SEED
+    },
+    "negative_sampling": "baseline same-category replacement"
+}
+
+with open(
+    MODEL_DIR / "training_metrics.json",
+    "w",
+    encoding="utf-8"
+) as file:
+    json.dump(results, file, indent=4)
+
+print("\nModel saved:", best_model_path)
+print("Metrics saved:", MODEL_DIR / "training_metrics.json")
+print("Pairwise training completed.")
