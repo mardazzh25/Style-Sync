@@ -1,0 +1,15 @@
+{
+    "dataset_name": "Polyvore Outfits",
+    "dataset_version": "project_snapshot_1",
+    "source": "Hugging Face",
+    "model_encoder": "CLIP ViT-B/32",
+    "model_scorer": "Pairwise MLP",
+    "split": {
+        "training": "train",
+        "validation": "validation",
+        "testing": "test"
+    },
+    "split_method": "outfit-disjoint",
+    "preprocessing": "CLIP image embedding and synthetic negative samples",
+    "checkpoint": "best_pairwise_mlp.pt"
+}
